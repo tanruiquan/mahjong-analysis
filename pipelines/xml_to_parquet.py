@@ -22,7 +22,6 @@ import pyarrow.parquet as pq
 
 from pipelines.extract_logs import decompress_log_content
 
-
 TABLE_SCHEMAS = {
     "games": pa.schema(
         [
