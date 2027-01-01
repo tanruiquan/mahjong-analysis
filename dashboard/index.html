@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101d1a">
+    <title>Winning Hand Explorer</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Winning Hand Explorer home">
+          <span class="brand-mark" aria-hidden="true">雀</span>
+          <span>
+            <strong>Handroom</strong>
+            <small>MAHJONG ANALYSIS</small>
+          </span>
+        </a>
+        <div class="dataset-status">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="dataset-status">Connecting to report data…</span>
+        </div>
+      </header>
+
+      <main>
+        <section class="intro">
+          <div>
+            <p class="eyebrow">WINNING HANDS · TILE COMPARISON</p>
+            <h1>Winning hand explorer</h1>
+            <p class="intro-copy">
+              Move through every win. Compare the dealt tiles with the complete
+              winning hand and see which tile copies stayed, left, or entered.
+            </p>
+          </div>
+          <div class="intro-mark" aria-hidden="true">
+            <span>東</span><span>南</span><span>發</span>
+          </div>
+        </section>
+
+        <section class="overview-grid" aria-label="Dataset overview">
+          <article class="overview-card overview-card--primary">
+            <span class="card-label">WINNING HANDS</span>
+            <strong id="total-winners">—</strong>
+            <span class="card-foot">one record per winning player</span>
+          </article>
+          <article class="overview-card">
+            <span class="card-label">CLOSED WINS</span>
+            <strong id="closed-share">—</strong>
+            <span id="closed-count" class="card-foot">—</span>
+          </article>
+          <article class="overview-card">
+            <span class="card-label">OPEN WINS</span>
+            <strong id="open-share">—</strong>
+            <span id="open-count" class="card-foot">—</span>
+          </article>
+          <article class="overview-card">
+            <span class="card-label">MEAN TILE SIMILARITY</span>
+            <strong id="mean-similarity">—</strong>
+            <span class="card-foot">multiset Jaccard, all winners</span>
+          </article>
+        </section>
+
+        <div class="content-grid">
+          <section class="explorer-panel panel" aria-labelledby="explorer-heading">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">HAND-BY-HAND REVIEW</p>
+                <h2 id="explorer-heading">Browse winning hands</h2>
+              </div>
+              <span id="hand-position" class="position-pill">— / —</span>
+            </div>
+
+            <nav class="hand-navigation" aria-label="Winning hand navigation">
+              <button id="previous-hand" class="icon-button" type="button" aria-label="Previous hand">
+                <span aria-hidden="true">←</span>
+              </button>
+              <form id="jump-form" class="jump-form">
+                <label for="hand-number">Go to hand</label>
+                <div class="jump-control">
+                  <input id="hand-number" type="number" min="1" step="1" value="1" inputmode="numeric">
+                  <button class="jump-button" type="submit">Go</button>
+                </div>
+              </form>
+              <button id="random-hand" class="quiet-button" type="button">Random</button>
+              <button id="next-hand" class="icon-button icon-button--next" type="button" aria-label="Next hand">
+                <span aria-hidden="true">→</span>
+              </button>
+            </nav>
+
+            <div class="progress-track" aria-hidden="true">
+              <div id="hand-progress" class="progress-value"></div>
+            </div>
+
+            <div id="loading-state" class="loading-state">
+              <span class="loader" aria-hidden="true"></span>
+              <span>Loading a winning hand…</span>
+            </div>
+            <div id="error-state" class="error-state" role="alert" hidden></div>
+
+            <div id="hand-view" hidden>
+              <div class="hand-meta">
+                <div class="meta-primary">
+                  <span id="win-type" class="win-type">—</span>
+                  <span id="winner-seat" class="seat-label">—</span>
+                  <span class="winning-tile-label">WINNING TILE <strong id="winning-tile">—</strong></span>
+                </div>
+                <div class="meta-ids">
+                  <span id="game-id">—</span>
+                  <span id="hand-id">—</span>
+                </div>
+              </div>
+
+              <div class="similarity-card">
+                <div class="similarity-heading">
+                  <div>
+                    <span class="card-label">INITIAL ↔ FINAL</span>
+                    <strong id="similarity-value">—</strong>
+                  </div>
+                  <span id="tile-delta-label" class="similarity-detail">—</span>
+                </div>
+                <div class="similarity-track" role="progressbar" aria-label="Tile multiset similarity" aria-valuemin="0" aria-valuemax="100">
+                  <div id="similarity-bar" class="similarity-value-bar"></div>
+                </div>
+                <div class="similarity-legend">
+                  <span><i class="legend-swatch legend-swatch--retained"></i>Retained</span>
+                  <span><i class="legend-swatch legend-swatch--removed"></i>Not in final</span>
+                  <span><i class="legend-swatch legend-swatch--added"></i>Final-only</span>
+                  <span class="metric-hint">Tile type + copy count</span>
+                </div>
+              </div>
+
+              <div class="hands-grid">
+                <section class="hand-card" aria-labelledby="initial-heading">
+                  <div class="hand-card-heading">
+                    <div>
+                      <p class="eyebrow">DEALT AT START</p>
+                      <h3 id="initial-heading">Initial hand</h3>
+                    </div>
+                    <span id="initial-count" class="count-pill">— tiles</span>
+                  </div>
+                  <div id="initial-tiles" class="tile-rack" aria-label="Initial hand tiles"></div>
+                </section>
+
+                <section class="hand-card hand-card--final" aria-labelledby="final-heading">
+                  <div class="hand-card-heading">
+                    <div>
+                      <p class="eyebrow">AT THE WIN</p>
+                      <h3 id="final-heading">Final hand</h3>
+                    </div>
+                    <span id="final-count" class="count-pill">— tiles</span>
+                  </div>
+                  <div id="final-closed" class="tile-rack" aria-label="Final concealed tiles"></div>
+                  <div id="meld-section" class="meld-section" hidden>
+                    <p class="meld-heading">MELDS</p>
+                    <div id="final-melds" class="meld-list"></div>
+                  </div>
+                </section>
+              </div>
+
+              <section class="yaku-section">
+                <div class="section-heading">
+                  <div>
+                    <p class="eyebrow">WINNING PATTERN</p>
+                    <h3>Yaku</h3>
+                  </div>
+                  <span id="meld-status" class="small-note">—</span>
+                </div>
+                <div id="yaku-list" class="yaku-list"></div>
+              </section>
+            </div>
+          </section>
+
+          <aside class="insights-column">
+            <section class="panel structure-panel">
+              <div class="panel-heading panel-heading--compact">
+                <div>
+                  <p class="eyebrow">HAND STRUCTURE</p>
+                  <h2>Closed vs open</h2>
+                </div>
+              </div>
+              <div class="structure-bar" aria-hidden="true">
+                <div id="structure-closed-bar" class="structure-bar-closed"></div>
+                <div id="structure-open-bar" class="structure-bar-open"></div>
+              </div>
+              <div class="structure-legend">
+                <div><span class="structure-dot structure-dot--closed"></span><span>Closed</span><strong id="structure-closed-value">—</strong></div>
+                <div><span class="structure-dot structure-dot--open"></span><span>Open</span><strong id="structure-open-value">—</strong></div>
+              </div>
+              <p class="fine-print">An ankan alone is counted as closed.</p>
+            </section>
+
+            <section class="panel yaku-panel">
+              <div class="panel-heading panel-heading--compact">
+                <div>
+                  <p class="eyebrow">MOST FREQUENT</p>
+                  <h2>Core yaku patterns</h2>
+                </div>
+                <span class="info-mark" title="Bonus yaku (Dora, Ura-dora, Aka-dora) are excluded.">i</span>
+              </div>
+              <ol id="top-yaku" class="top-yaku-list"></ol>
+              <p class="fine-print">Patterns ignore Dora, Ura-dora, and Aka-dora.</p>
+            </section>
+
+            <section class="panel navigation-help">
+              <p class="eyebrow">QUICK NAVIGATION</p>
+              <p><kbd>←</kbd><kbd>→</kbd> Browse hands</p>
+              <p>Use the number box to jump to any winner.</p>
+            </section>
+          </aside>
+        </div>
+      </main>
+
+      <footer class="footer">
+        <span>Handroom</span>
+        <span>Tiles are compared by type and multiplicity, not physical tile identity.</span>
+        <a href="/tiles/README.md">Tile artwork credits · CC BY-SA 4.0</a>
+      </footer>
+    </div>
+  </body>
+</html>

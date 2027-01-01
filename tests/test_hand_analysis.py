@@ -64,6 +64,15 @@ class HandAnalysisExportTests(unittest.TestCase):
                     }
                 ]
             )
+            hands = pa.Table.from_pylist(
+                [
+                    {
+                        "hand_id": "game_0",
+                        "round_num": 3,
+                        "dealer_seat": 3,
+                    }
+                ]
+            )
             yaku = pa.Table.from_pylist(
                 [
                     {
@@ -83,6 +92,7 @@ class HandAnalysisExportTests(unittest.TestCase):
                 ]
             )
             pq.write_table(results, input_dir / "hand_results.parquet")
+            pq.write_table(hands, input_dir / "hands.parquet")
             pq.write_table(yaku, input_dir / "hand_yaku.parquet")
 
             row_counts = export_hand_analysis(input_dir, output_dir, batch_size=1)
@@ -91,6 +101,8 @@ class HandAnalysisExportTests(unittest.TestCase):
             details = pq.read_table(output_dir / "winning_hand_details.parquet")
             detail = details.to_pylist()[0]
             self.assertEqual(detail["yaku_ids"], [8, 52])
+            self.assertEqual(detail["round_num"], 3)
+            self.assertEqual(detail["dealer_seat"], 3)
             self.assertEqual(detail["retained_tiles"], ["1m", "2m"])
             self.assertEqual(detail["added_tiles"], ["3m"])
 

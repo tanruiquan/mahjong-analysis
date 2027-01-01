@@ -27,6 +27,8 @@ REPORT_SCHEMAS = {
         [
             ("game_id", pa.string()),
             ("hand_id", pa.string()),
+            ("round_num", pa.int32()),
+            ("dealer_seat", pa.int8()),
             ("seat", pa.int8()),
             ("win_type", pa.string()),
             ("winning_tile", pa.string()),
@@ -314,6 +316,23 @@ def _iter_winner_hands(
         yield current_hand_id, hand_rows
 
 
+def _iter_hand_metadata(
+    parquet_path: Path,
+    batch_size: int,
+) -> Iterator[dict[str, Any]]:
+    parquet = pq.ParquetFile(parquet_path)
+    columns = ["hand_id", "round_num", "dealer_seat"]
+    missing_columns = set(columns) - set(parquet.schema_arrow.names)
+    if missing_columns:
+        raise ValueError(
+            f"{parquet_path} is missing required columns: "
+            f"{', '.join(sorted(missing_columns))}"
+        )
+
+    for batch in parquet.iter_batches(columns=columns, batch_size=batch_size):
+        yield from batch.to_pylist()
+
+
 def _make_yaku_summary(
     all_combinations: Counter[tuple[int, ...]],
     core_combinations: Counter[tuple[int, ...]],
@@ -401,6 +420,7 @@ def export_hand_analysis(
         raise ValueError("batch_size must be a positive integer")
 
     input_files = {
+        "hands": input_dir / "hands.parquet",
         "hand_results": input_dir / "hand_results.parquet",
         "hand_yaku": input_dir / "hand_yaku.parquet",
     }
@@ -456,10 +476,24 @@ def export_hand_analysis(
                 )
             )
             current_yaku = next(yaku_hands, None)
+            hand_metadata = iter(
+                _iter_hand_metadata(input_files["hands"], batch_size)
+            )
+            current_hand_metadata = next(hand_metadata, None)
 
             for hand_id, winner_rows in _iter_winner_hands(
                 input_files["hand_results"], batch_size
             ):
+                while (
+                    current_hand_metadata is not None
+                    and current_hand_metadata["hand_id"] != hand_id
+                ):
+                    current_hand_metadata = next(hand_metadata, None)
+                if current_hand_metadata is None:
+                    raise ValueError(f"hand {hand_id} has no matching metadata")
+                hand = current_hand_metadata
+                current_hand_metadata = next(hand_metadata, None)
+
                 while current_yaku is not None and current_yaku[0] < hand_id:
                     raise ValueError(
                         f"yaku records have no matching winning hand result: {current_yaku[0]}"
@@ -493,6 +527,8 @@ def export_hand_analysis(
                     detail = {
                         "game_id": row["game_id"],
                         "hand_id": hand_id,
+                        "round_num": hand["round_num"],
+                        "dealer_seat": hand["dealer_seat"],
                         "seat": row["seat"],
                         "win_type": row["win_type"],
                         "winning_tile": row["winning_tile"],
