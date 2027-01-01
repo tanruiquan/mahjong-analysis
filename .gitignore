@@ -249,3 +249,10 @@ tags
 .DS_Store
 data/*
 !data/.gitkeep
+!data/04_reporting/
+data/04_reporting/*
+!data/04_reporting/sample/
+data/04_reporting/sample/*
+!data/04_reporting/sample/hand_change_summary.parquet
+!data/04_reporting/sample/yaku_combination_summary.parquet
+!data/04_reporting/sample/winning_hand_details.parquet
