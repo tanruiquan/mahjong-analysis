@@ -54,6 +54,37 @@ function windForRound(roundNum) {
 let totalWinners = 0;
 let currentIndex = 0;
 let requestSequence = 0;
+let staticManifest = null;
+const staticDataMode =
+  document.querySelector('meta[name="dashboard-data-mode"]')?.content === "static";
+const staticChunkCache = new Map();
+
+const STATIC_REQUIRED_FIELDS = [
+  "game_id",
+  "hand_id",
+  "round_num",
+  "dealer_seat",
+  "seat",
+  "win_type",
+  "winning_tile",
+  "yaku_ids",
+  "yaku_names",
+  "yaku_han",
+  "initial_hand",
+  "final_closed_hand",
+  "final_melds",
+  "retained_tiles",
+  "retained_tile_count",
+  "removed_tile_count",
+  "added_tile_count",
+  "multiset_jaccard_similarity",
+  "has_open_calls",
+  "meld_count",
+];
+
+function staticDataUrl(path) {
+  return new URL(`data/${path}`, document.baseURI);
+}
 
 function formatCount(value) {
   return Number(value).toLocaleString();
@@ -65,11 +96,109 @@ function formatPercent(value) {
 
 async function fetchJson(url) {
   const response = await fetch(url);
-  const payload = await response.json();
   if (!response.ok) {
-    throw new Error(payload.error || `Request failed (${response.status}).`);
+    const contentType = response.headers.get("content-type") || "";
+    let message = `Request failed (${response.status}).`;
+    if (contentType.includes("application/json")) {
+      const payload = await response.json();
+      message = payload.error || message;
+    }
+    throw new Error(message);
   }
-  return payload;
+  return response.json();
+}
+
+function validateStaticManifest(manifest) {
+  if (
+    !Number.isInteger(manifest.total_winners) ||
+    manifest.total_winners < 0 ||
+    !Number.isInteger(manifest.chunk_size) ||
+    manifest.chunk_size < 1 ||
+    !Number.isInteger(manifest.chunk_count) ||
+    manifest.chunk_count !==
+      Math.ceil(manifest.total_winners / manifest.chunk_size) ||
+    !Array.isArray(manifest.fields) ||
+    new Set(manifest.fields).size !== manifest.fields.length ||
+    !STATIC_REQUIRED_FIELDS.every((field) => manifest.fields.includes(field))
+  ) {
+    throw new Error("The static hand-data manifest is invalid.");
+  }
+  staticManifest = manifest;
+}
+
+async function fetchCompressedJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Unable to load hand-data chunk (${response.status}).`);
+  }
+
+  let bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    if (typeof DecompressionStream !== "function") {
+      throw new Error("This browser does not support gzip decompression.");
+    }
+    const decompressed = new Blob([bytes])
+      .stream()
+      .pipeThrough(new DecompressionStream("gzip"));
+    bytes = new Uint8Array(await new Response(decompressed).arrayBuffer());
+  }
+
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new Error("The hand-data chunk is not valid JSON.");
+  }
+}
+
+async function getStaticChunk(chunkIndex) {
+  let chunkPromise = staticChunkCache.get(chunkIndex);
+  if (chunkPromise) {
+    staticChunkCache.delete(chunkIndex);
+    staticChunkCache.set(chunkIndex, chunkPromise);
+  } else {
+    const chunkName = `hands-${String(chunkIndex).padStart(5, "0")}.json.gz`;
+    chunkPromise = fetchCompressedJson(staticDataUrl(chunkName)).then((chunk) => {
+      const firstIndex = chunkIndex * staticManifest.chunk_size;
+      const expectedRows = Math.min(
+        staticManifest.chunk_size,
+        staticManifest.total_winners - firstIndex,
+      );
+      if (
+        chunk.first_index !== firstIndex ||
+        !Array.isArray(chunk.hands) ||
+        chunk.hands.length !== expectedRows
+      ) {
+        throw new Error(`Hand-data chunk ${chunkIndex} has an invalid shape.`);
+      }
+      return chunk;
+    });
+    staticChunkCache.set(chunkIndex, chunkPromise);
+    if (staticChunkCache.size > 3) {
+      staticChunkCache.delete(staticChunkCache.keys().next().value);
+    }
+  }
+
+  try {
+    return await chunkPromise;
+  } catch (error) {
+    staticChunkCache.delete(chunkIndex);
+    throw error;
+  }
+}
+
+async function loadStaticHand(index) {
+  const chunkIndex = Math.floor(index / staticManifest.chunk_size);
+  const chunk = await getStaticChunk(chunkIndex);
+  const offset = index - chunk.first_index;
+  const values = chunk.hands[offset];
+  if (!Array.isArray(values) || values.length !== staticManifest.fields.length) {
+    throw new Error(`Hand-data chunk ${chunkIndex} contains an invalid row.`);
+  }
+  const detail = Object.fromEntries(
+    staticManifest.fields.map((field, fieldIndex) => [field, values[fieldIndex]]),
+  );
+  detail.row_index = index;
+  return detail;
 }
 
 function setText(element, value) {
@@ -152,7 +281,7 @@ function tileImagePath(tile) {
         ? `MJf${rank}-.svg`
         : `MJd${8 - rank}-.svg`
       : `MJ${family}${rank}-.svg`;
-  return `/tiles/${imageName}`;
+  return new URL(`tiles/${imageName}`, document.baseURI).toString();
 }
 
 function tileState(tile, remainingRetained, fallback) {
@@ -288,7 +417,13 @@ function renderHand(detail) {
     `${detail.retained_tile_count} retained · ${detail.removed_tile_count} removed · ${detail.added_tile_count} added`,
   );
   setText(elements.initialCount, `${formatCount(initial.length)} tiles`);
-  setText(elements.finalCount, `${formatCount(detail.final_hand_tiles?.length || 0)} tiles`);
+  const finalTileCount =
+    finalClosed.length +
+    (detail.final_melds || []).reduce(
+      (count, meld) => count + meld.tiles.length,
+      0,
+    );
+  setText(elements.finalCount, `${formatCount(finalTileCount)} tiles`);
   renderTileList(elements.initialTiles, initial, new Map(retainedCounts), "removed");
   renderTileList(elements.finalClosed, finalClosed, retainedCounts, "added");
   renderMelds(detail, retainedCounts);
@@ -315,7 +450,9 @@ async function loadHand(index) {
   elements.loading.hidden = false;
 
   try {
-    const detail = await fetchJson(`/api/hands/${safeIndex}`);
+    const detail = staticDataMode
+      ? await loadStaticHand(safeIndex)
+      : await fetchJson(`/api/hands/${safeIndex}`);
     if (sequence !== requestSequence) return;
     currentIndex = detail.row_index;
     renderHand(detail);
@@ -331,7 +468,20 @@ async function loadHand(index) {
 
 async function startDashboard() {
   try {
-    const stats = await fetchJson("/api/stats");
+    if (staticDataMode) {
+      const manifest = await fetchJson(staticDataUrl("manifest.json"));
+      validateStaticManifest(manifest);
+    }
+
+    const stats = staticDataMode
+      ? await fetchJson(staticDataUrl("stats.json"))
+      : await fetchJson("/api/stats");
+    if (
+      staticDataMode &&
+      stats.total_winners !== staticManifest.total_winners
+    ) {
+      throw new Error("Static dashboard statistics do not match the manifest.");
+    }
     renderStats(stats);
     await loadHand(0);
   } catch (error) {
